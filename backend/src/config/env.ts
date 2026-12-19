@@ -1,6 +1,9 @@
 
 import "dotenv/config";
 import { z } from "zod";
+import { randomBytes } from "node:crypto";
+
+const runtimeSecret = () => randomBytes(32).toString("hex");
 
 const envSchema = z.object({
   NODE_ENV: z
@@ -23,11 +26,17 @@ const envSchema = z.object({
     .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
     .default("info"),
 
-  SESSION_SECRET: z.string().min(32),
-  OTP_HASH_KEY: z.string().min(32),
+  SESSION_SECRET: z.string().min(32).default(runtimeSecret),
+  OTP_HASH_KEY: z.string().min(32).default(runtimeSecret),
   TEST_ACCOUNT_ALLOWLIST: z.string().default(""),
-  TEST_OTP_CODE: z.string().regex(/^\\d{6}$/).default("123456"),
   OTP_TEST_MODE: z.enum(["true", "false"]).default("true"),
+}).superRefine((value, context) => {
+  if (value.NODE_ENV === "production" && (!process.env.SESSION_SECRET || !process.env.OTP_HASH_KEY)) {
+    context.addIssue({ code: "custom", message: "SESSION_SECRET and OTP_HASH_KEY must be configured in production" });
+  }
+  if (value.NODE_ENV === "production" && value.OTP_TEST_MODE !== "false") {
+    context.addIssue({ code: "custom", message: "OTP_TEST_MODE must be false in production" });
+  }
 });
 
 const result = envSchema.safeParse(process.env);

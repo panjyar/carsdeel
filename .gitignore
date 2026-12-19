@@ -1,0 +1,16 @@
+# Environment and local secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies and generated output
+**/node_modules/
+**/dist/
+**/coverage/
+*.log
+
+# Local tooling
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

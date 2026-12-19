@@ -1,0 +1,94 @@
+openapi: 3.1.0
+info:
+  title: Carsdeel Authentication API
+  version: 1.0.0
+servers:
+  - url: /api/v1
+paths:
+  /auth/otp/request:
+    post:
+      summary: Request an allowlisted synthetic-account OTP
+      description: D15 allowlisted synthetic accounts only. No SMS provider is connected. Challenge expires in five minutes; phone and IP requests are rate limited. Non-production responses include testCode for this restricted test adapter; production never returns it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, role]
+              properties:
+                phone: { type: string, pattern: '^\+[1-9][0-9]{1,14}$', example: '+15555550101' }
+                role: { type: string, enum: [SELLER, DEALER] }
+      responses:
+        '201':
+          description: Challenge created; OTP is delivered by the configured test provider.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required: [challengeId, expiresAt]
+                    properties:
+                      challengeId: { type: string, format: uuid }
+                      expiresAt: { type: string, format: date-time }
+                      testCode: { type: string, pattern: '^\\d{6}$', description: Present only in non-production test mode }
+        '409': { description: Phone already belongs to a different role }
+        '422': { description: Invalid request }
+        '429': { description: Rate limited }
+        '403': { description: Synthetic account is not allowlisted }
+  /auth/otp/verify:
+    post:
+      summary: Verify OTP and create a session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challengeId, code]
+              properties:
+                challengeId: { type: string, format: uuid }
+                code: { type: string, pattern: '^\d{6}$' }
+                name: { type: string, maxLength: 150, description: Required for a new seller account }
+      responses:
+        '200': { description: Authenticated user; sets HttpOnly carsdeel_session cookie and returns csrfToken }
+        '401': { description: Invalid, expired, consumed, or exhausted challenge }
+        '422': { description: Invalid request or missing seller name }
+      security: []
+  /auth/admin/login:
+    post:
+      summary: Authenticate an admin using Argon2id password verification
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, writeOnly: true }
+      responses:
+        '200': { description: Authenticated admin; sets HttpOnly session cookie and returns csrfToken }
+        '401': { description: Generic invalid credentials }
+      security: []
+  /auth/me:
+    get:
+      summary: Return the current user and CSRF token
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200': { description: Current user, role and csrfToken }
+        '401': { description: No active session }
+  /auth/logout:
+    post:
+      summary: Revoke current session
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      responses:
+        '204': { description: Session revoked and cookie cleared }
+        '403': { description: CSRF check failed }
+components:
+  securitySchemes:
+    sessionCookie: { type: apiKey, in: cookie, name: carsdeel_session }
+    csrfHeader: { type: apiKey, in: header, name: X-CSRF-Token }

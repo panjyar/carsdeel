@@ -1,46 +1,60 @@
 # Carsdeel progress — 19 December 2026
 
-## Day 1 — Foundation
+## Day 1 — Foundation (accepted and closed)
 
-### Implementation
+- User independently confirmed PostgreSQL connectivity through PowerShell and DBeaver, the six identity tables plus `pgmigrations`, successful application of `1760000000000_identity_foundation`, and successful health/readiness endpoints.
+- Agent verified TypeScript 5.9.3, backend typecheck and build, and health tests (3 passing).
+- Root/backend ignore rules cover `.env`, generated output, dependencies, coverage and logs. `.env.example` remains trackable. `git check-ignore` confirmed `backend/.env`, `backend/node_modules`, and `backend/dist` are ignored.
+- Added auth API draft and frontend mock handoff fixtures to close the Day 1 contract gap.
 
-- Backend TypeScript compiler pinned to exact version `5.9.3` in `backend/package.json` and lockfile.
-- Vitest pinned to compatible major `3.2.7`. Vitest 5 resolved Vite 8/Rolldown and was unable to load a native binding on this Windows environment.
-- Added `backend/tests/health.test.ts` covering process health, successful database readiness, and unavailable database readiness.
-- No migration files were changed and no up/down migration command was run.
-- `backend/.gitignore` excludes `node_modules/`, `dist/`, `coverage/`, `.env`, `.env.*`, and logs while allowing `.env.example`. There is no root `.gitignore`.
+### TypeScript diagnosis
 
-### Diagnosis
+The original compiler expected `@typescript/typescript-win32-x64` but only the Linux compiler binary was installed. `npm config get os` returned `linux`; the source is the user-level `.npmrc` setting `os=linux`. I did not modify that global file. The lockfile retains platform optionals; use `npm ci --os=win32 --cpu=x64` on Windows and native/explicit Linux platform in CI. A repeated clean install in this live Windows workspace hit `EPERM` while unlinking a locked `esbuild.exe`; `npm install --include=optional --os=win32 --cpu=x64` restored the tree and `npm ls --depth=0` passed. This was an OS file lock, not a package-lock mismatch.
 
-The original `typescript@7.1.2` command expected `@typescript/typescript-win32-x64` and failed because the installed tree contained only the Linux TypeScript platform package. The user npm config reports `os=linux` even though Node reports `win32 x64`; this caused platform-specific optional dependencies to be skipped. A one-command `npm install --include=optional --os=win32 --cpu=x64` successfully installed Rollup's Windows binary. The global npm config was not changed.
+## Day 2 — Authentication (implemented; ready for review)
 
-### Verification performed
+### Implementation and review
 
-- `npm install --save-dev --save-exact typescript@5.9.3` — passed.
-- `npm install --save-dev vitest@^3.2.4` — passed; resolved Vitest `3.2.7`.
-- `npm ci` — completed, but optional native binary was still omitted due to configured `os=linux`.
-- `npm install --include=optional --os=win32 --cpu=x64` — passed; installed `@rollup/rollup-win32-x64-msvc@4.71.1`.
+- The current branch already contained the core OTP/admin/session routes, Argon2id dependency, admin provisioning function, additive session-expiry migration, and Day 1 health test. I reviewed this existing implementation against the assigned scope rather than duplicating it.
+- This turn tightened the synthetic OTP allowlist (also enforced in test mode), removed a fixed OTP fallback in favor of a cryptographically random six-digit code, added same-phone transaction advisory locking, bounded the in-memory rate-limit map, and added request IDs to auth errors. Production requires configured session/hash secrets and `OTP_TEST_MODE=false`.
+- Existing routes cover OTP request/verify, admin login, `/me`, logout, role checks, HMAC OTP hashes, hashed opaque sessions, HttpOnly cookies and CSRF. Added tests exercise those paths. Provisioning prompts interactively; no credentials are hardcoded.
+- Applied the existing additive migration `1760000001000_auth_session_absolute_expiry`; the Day 1 identity migration was not changed. Local PostgreSQL now shows both migration rows.
+- Test OTP is returned only by the restricted non-production adapter for explicitly allowlisted synthetic accounts. No SMS provider is connected.
+- Added the auth OpenAPI draft, frontend mock fixtures, root `.gitignore`, read-only DB inspection script, and automated auth tests. No frontend UI was added.
+
+### Verification evidence
+
+- `npm run db:inspect` before the Day 2 migration — read-only confirmation of the six identity tables and original migration.
+- `npm run migrate:up` — applied only `1760000001000_auth_session_absolute_expiry`.
+- `npm run db:inspect` after migration — confirmed both migration rows and `sessions.absolute_expires_at`.
+- `npm ls --depth=0` — passed; installed package tree matches declared dependencies.
 - `npm run typecheck` — passed.
-- `npm run build` — passed; `backend/dist` generated.
-- `npm test` — passed: 1 test file, 3 tests (health success, readiness success, readiness 503).
-- `Test-Path dist\app.js` from backend — `True`.
-- `docker compose ps` and `docker exec` — blocked by Docker engine pipe permission denial. No containers were changed.
-- `psql` and `pg_isready` clients were unavailable. A direct read-only DB query could not be executed, and a PowerShell-quoted Node query attempt failed before connecting. No migration command was run. Schema/history shown in the prior progress note remains owner-provided evidence only; it was not independently reverified in this run.
-- Git status/secret staging inspection unavailable: repository has no `.git` directory at `D:\Documents\carsdeel`.
+- `npm run build` — passed.
+- `npm test -- --reporter=dot` — passed: 2 files, 13 tests. Auth tests mock PostgreSQL transactions and do not mutate development records.
+- Repository already existed on branch `backend` at `1473056 carsdeel project folder setup`. `git init` reinitialized that repository after an ownership check; no global Git safe-directory setting was changed and no push was performed.
+- Staged-file scan found no high-confidence credential patterns; `git diff --cached --check` passed. `.env`, `node_modules` and `dist` are ignored.
 
-### Changed files
+### Changed files in this turn
 
-- `backend/package.json`
-- `backend/package-lock.json`
-- `backend/tests/health.test.ts`
+- `.gitignore`
 - `PROGRESS.md`
+- `backend/.env.example`
+- `backend/package.json` (inspection and utility scripts)
+- `backend/src/app.ts`, `backend/src/config/env.ts`, `backend/src/modules/auth/auth.routes.ts`
+- `backend/openapi/auth.yaml`
+- `backend/scripts/inspect-db.js`, `backend/scripts/provision-admin.js`
+- `backend/tests/auth.test.ts`
+- `frontend/mocks/auth.json`
 
-### Remaining Day 1 gaps
+The auth session expiry migration and core route implementation were present in the checked-out branch before this turn; the migration was applied but not edited here.
 
-- Confirm migration history and six identity table schema from the running local PostgreSQL instance when Docker/DB access is available.
-- Repeat a clean dependency install with npm configured for Windows (or remove the user-level `os=linux` override) so future installs include Windows optional binaries by default.
-- Day 1 overall status: implementation, typecheck, build, and automated tests pass; database reinspection remains blocked by local Docker access. Do not start Day 2 until review/approval.
+### Remaining limitations
 
-### Next action
+- OTP throttling is process-local; multi-instance deployment needs shared persistence or a shared limiter.
+- Test OTP response adapter is not SMS. Keep the service private and allowlist only synthetic accounts.
+- Auth route tests mock PostgreSQL. Schema/migration were verified on local PostgreSQL, but OTP concurrency and session lifecycle were not run end-to-end on a separate test database.
+- Clean `npm ci` hit a Windows file lock. Platform-specific `npm install` restored dependencies; `npm ls` confirmed consistency.
 
-Restore local Docker/PostgreSQL access, perform read-only schema and `pgmigrations` inspection, then update this record. Do not roll back or modify the applied migration.
+## Next action
+
+Commit the staged, scanned changes locally, then stop for owner review. Do not begin Day 3 until approved.

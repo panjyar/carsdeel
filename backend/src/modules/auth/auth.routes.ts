@@ -21,6 +21,7 @@ const COOKIE = "carsdeel_session";
 
 function limited(key: string, limit: number, windowMs: number): boolean {
   const now = Date.now();
+  if (buckets.size > 5000) for (const [bucketKey, bucket] of buckets) if (bucket.reset <= now) buckets.delete(bucketKey);
   const current = buckets.get(key);
   if (!current || current.reset <= now) { buckets.set(key, { count: 1, reset: now + windowMs }); return false; }
   current.count += 1;
@@ -38,7 +39,7 @@ function safeEqual(a: string, b: string): boolean {
   return aa.length === bb.length && timingSafeEqual(aa, bb);
 }
 function fail(res: Response, status: number, code: string, message: string): void {
-  res.status(status).json({ error: { code, message } });
+  res.status(status).json({ error: { code, message, ...(res.locals?.requestId ? { requestId: res.locals.requestId } : {}) } });
 }
 function setSessionCookie(res: Response, token: string): void {
   res.cookie(COOKIE, token, { httpOnly: true, secure: env.NODE_ENV === "production", sameSite: "lax", path: "/api/v1", maxAge: IDLE_MS });
@@ -65,15 +66,15 @@ authRouter.post("/otp/request", async (req, res, next) => {
     if (!parsed.success) return fail(res, 422, "VALIDATION_ERROR", "A valid E.164 phone and role are required");
     const { phone, role } = parsed.data;
     const account = `${phone}:${role}`;
-    if (env.NODE_ENV !== "test" && (env.OTP_TEST_MODE !== "true" || !configuredAccounts().has(account))) return fail(res, 403, "TEST_ACCOUNT_NOT_ALLOWED", "This test account is not enabled");
+    if (env.OTP_TEST_MODE !== "true" || !configuredAccounts().has(account)) return fail(res, 403, "TEST_ACCOUNT_NOT_ALLOWED", "This test account is not enabled");
     const ip = req.ip ?? "unknown";
     if (limited(`otp-ip:${ip}`, 20, 60 * 60 * 1000) || limited(`otp-phone:${account}`, 5, 15 * 60 * 1000)) return fail(res, 429, "RATE_LIMITED", "Too many authentication attempts");
     const existing = await pool.query("SELECT role FROM users WHERE phone_e164=$1", [phone]);
     if (existing.rows[0] && existing.rows[0].role !== role) return fail(res, 409, "PHONE_ROLE_CONFLICT", "This phone number is registered for a different role");
     await pool.query("UPDATE otp_challenges SET consumed_at=now() WHERE phone=$1 AND role=$2 AND consumed_at IS NULL", [phone, role]);
-    const code = env.NODE_ENV === "test" ? String(randomInt(0, 1_000_000)).padStart(6, "0") : env.TEST_OTP_CODE;
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     const challenge = await pool.query("INSERT INTO otp_challenges(phone,role,purpose,code_hash,expires_at) VALUES ($1,$2,$3,$4,now()+($5 * interval '1 millisecond')) RETURNING id,expires_at", [phone, role, existing.rows[0] ? "LOGIN" : "REGISTER", codeHash(code), OTP_TTL_MS]);
-    res.status(201).json({ data: { challengeId: challenge.rows[0].id, expiresAt: challenge.rows[0].expires_at } });
+    res.status(201).json({ data: { challengeId: challenge.rows[0].id, expiresAt: challenge.rows[0].expires_at, ...(env.NODE_ENV !== "production" && env.OTP_TEST_MODE === "true" ? { testCode: code } : {}) } });
   } catch (error) { next(error); }
 });
 
@@ -90,6 +91,7 @@ authRouter.post("/otp/verify", async (req, res, next) => {
         await client.query("UPDATE otp_challenges SET attempts=attempts+1 WHERE id=$1", [challenge.id]);
         return { error: "OTP_INVALID" as const };
       }
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [challenge.phone]);
       const found = await client.query("SELECT id,role,phone_e164,email,name FROM users WHERE phone_e164=$1 FOR UPDATE", [challenge.phone]);
       let user = found.rows[0];
       if (user && user.role !== challenge.role) return { error: "PHONE_ROLE_CONFLICT" as const };
@@ -102,8 +104,9 @@ authRouter.post("/otp/verify", async (req, res, next) => {
       return { user };
     });
     if ("error" in result) {
-      const statuses: Record<string, [number,string]> = { PHONE_ROLE_CONFLICT: [409,"PHONE_ROLE_CONFLICT"], NAME_REQUIRED: [422,"NAME_REQUIRED"], OTP_INVALID: [401,"OTP_INVALID"] };
-      const [status, code] = statuses[result.error]; return fail(res, status, code, code === "NAME_REQUIRED" ? "Seller name is required" : "Authentication failed");
+      const conflict = result.error === "PHONE_ROLE_CONFLICT";
+      const missingName = result.error === "NAME_REQUIRED";
+      return fail(res, conflict ? 409 : missingName ? 422 : 401, conflict ? "PHONE_ROLE_CONFLICT" : missingName ? "NAME_REQUIRED" : "OTP_INVALID", missingName ? "Seller name is required" : "Authentication failed");
     }
     const token = await createSession(result.user.id, result.user.role, res);
     res.status(200).json({ data: { user: { id: result.user.id, role: result.user.role, phone: result.user.phone_e164, email: result.user.email, name: result.user.name }, csrfToken: csrfFor(token) } });
@@ -155,6 +158,14 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction):
   if (origin && origin !== env.CORS_ORIGIN) { fail(res, 403, "CSRF_REJECTED", "Request origin is not allowed"); return; }
   if (!req.sessionToken || !token || !safeEqual(token, csrfFor(req.sessionToken))) { fail(res, 403, "CSRF_REJECTED", "CSRF token is invalid"); return; }
   next();
+}
+
+export function requireRole(...roles: Principal["role"][]) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!req.principal) { fail(res, 401, "UNAUTHENTICATED", "Authentication required"); return; }
+    if (!roles.includes(req.principal.role)) { fail(res, 403, "FORBIDDEN", "This role cannot access the resource"); return; }
+    next();
+  };
 }
 
 export async function provisionAdmin(email: string, password: string): Promise<void> {

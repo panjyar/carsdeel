@@ -12,7 +12,9 @@
     "test:watch": "vitest",
     "migrate:up": "node-pg-migrate up",
     "migrate:down": "node-pg-migrate down",
-    "migrate:create": "node-pg-migrate create"
+    "migrate:create": "node-pg-migrate create",
+    "provision:admin": "node scripts/provision-admin.js",
+    "db:inspect": "node scripts/inspect-db.js"
   },
   "keywords": [],
   "author": "",
