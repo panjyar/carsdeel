@@ -31,6 +31,7 @@ The original compiler expected `@typescript/typescript-win32-x64` but only the L
 - `npm run typecheck` — passed.
 - `npm run build` — passed.
 - `npm test -- --reporter=dot` — passed: 2 files, 13 tests. Auth tests mock PostgreSQL transactions and do not mutate development records.
+- Initial dependency audit reported one moderate and two critical dev-only advisories in Vitest/Tinypool. Updated to patched Vitest `4.1.12` and pinned Vite `7.3.8` to avoid the Vite 8/Rolldown Windows native binding path. Final `npm audit` — 0 vulnerabilities; final typecheck, build, and all 13 tests passed on the patched stack.
 - Repository already existed on branch `backend` at `1473056 carsdeel project folder setup`. `git init` reinitialized that repository after an ownership check; no global Git safe-directory setting was changed and no push was performed.
 - Staged-file scan found no high-confidence credential patterns; `git diff --cached --check` passed. `.env`, `node_modules` and `dist` are ignored.
 
@@ -54,6 +55,7 @@ The auth session expiry migration and core route implementation were present in 
 - Test OTP response adapter is not SMS. Keep the service private and allowlist only synthetic accounts.
 - Auth route tests mock PostgreSQL. Schema/migration were verified on local PostgreSQL, but OTP concurrency and session lifecycle were not run end-to-end on a separate test database.
 - Clean `npm ci` hit a Windows file lock. Platform-specific `npm install` restored dependencies; `npm ls` confirmed consistency.
+- `npm ci` was not rerun after the final Vitest/Vite patch because Windows previously denied unlinking the in-use `esbuild.exe`; the final lockfile-backed `npm install`, `npm ls --depth=0`, full audit, build and tests succeeded.
 
 ## Next action
 
