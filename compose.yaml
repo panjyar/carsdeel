@@ -1,0 +1,27 @@
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: carsdeel-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: carsdeel_app
+      POSTGRES_PASSWORD: carsdeel_local_password
+      POSTGRES_DB: carsdeel
+      TZ: UTC
+
+    ports:
+      - "127.0.0.1:5434:5432"
+
+    volumes:
+      - carsdeel_pgdata:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U carsdeel_app -d carsdeel"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  carsdeel_pgdata:
