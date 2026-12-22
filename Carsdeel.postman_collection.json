@@ -1,0 +1,210 @@
+{
+  "info": {
+    "_postman_id": "bc79ba3c-4466-44db-aaab-58d714a9de97",
+    "name": "Carsdeel",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "33850052"
+  },
+  "item": [
+    {
+      "name": "request and OTP",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "raw",
+          "raw": "{\r\n  \"phone\": \"+8134880488\",\r\n  \"role\": \"SELLER\"\r\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "http://localhost:5000/api/v1/auth/otp/request",
+          "protocol": "http",
+          "host": [
+            "localhost"
+          ],
+          "port": "5000",
+          "path": [
+            "api",
+            "v1",
+            "auth",
+            "otp",
+            "request"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "verify OTP",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "raw",
+          "raw": "{\r\n  \"challengeId\": \"03206176-a340-463c-8d9b-0f92cfb379d7\",\r\n  \"code\": \"876739\",\r\n  \"name\": \"Test Seller\"\r\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseurl}}/auth/otp/verify",
+          "host": [
+            "{{baseurl}}"
+          ],
+          "path": [
+            "auth",
+            "otp",
+            "verify"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Check login state",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseurl}}/auth/me",
+          "host": [
+            "{{baseurl}}"
+          ],
+          "path": [
+            "auth",
+            "me"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Check logout: call",
+      "request": {
+        "method": "GET",
+        "header": []
+      },
+      "response": []
+    },
+    {
+      "name": "get profile",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "hXdbHkqecJ3u8aLpI_ya_oEFpSsFw6BKW-L3xBsgNS8",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\r\n  \"name\": \"Updated Test Seller\",\r\n  \"email\": \"seller@example.test\"\r\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseurl}}/auth/me/profile",
+          "host": [
+            "{{baseurl}}"
+          ],
+          "path": [
+            "auth",
+            "me",
+            "profile"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "test dealer registration and profile",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "raw",
+          "raw": "{\r\n  \"phone\": \"+15555550102\",\r\n  \"role\": \"DEALER\"\r\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseurl}}/auth/otp/request",
+          "host": [
+            "{{baseurl}}"
+          ],
+          "path": [
+            "auth",
+            "otp",
+            "request"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "verify dealer registration",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "raw",
+          "raw": "{\r\n  \"challengeId\": \"57d3930b-4538-43c6-8080-8931bc234f83\",\r\n  \"code\": \"428213\",\r\n  \"dealershipName\": \"Synthetic Motors\",\r\n  \"businessAddress\": \"Synthetic test address\",\r\n  \"email\": \"dealer@example.test\"\r\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseurl}}/auth/otp/verify",
+          "host": [
+            "{{baseurl}}"
+          ],
+          "path": [
+            "auth",
+            "otp",
+            "verify"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "dealer profile",
+      "request": {
+        "method": "GET",
+        "header": []
+      },
+      "response": []
+    },
+    {
+      "name": "New Request",
+      "request": {
+        "method": "GET",
+        "header": []
+      },
+      "response": []
+    },
+    {
+      "name": "terms and condition accep",
+      "request": {
+        "method": "GET",
+        "header": []
+      },
+      "response": []
+    }
+  ]
+}
