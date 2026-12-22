@@ -57,6 +57,33 @@ The auth session expiry migration and core route implementation were present in 
 - Clean `npm ci` hit a Windows file lock. Platform-specific `npm install` restored dependencies; `npm ls` confirmed consistency.
 - `npm ci` was not rerun after the final Vitest/Vite patch because Windows previously denied unlinking the in-use `esbuild.exe`; the final lockfile-backed `npm install`, `npm ls --depth=0`, full audit, build and tests succeeded.
 
+## Day 3 — Profiles (implementation complete; ready for review)
+
+- Owner approval received on 2026-12-21; Day 4 work authorized. No code was pushed.
+
+### Implementation
+
+- Added authenticated `PATCH /api/v1/auth/me/profile` with session-derived ownership, input validation, role-specific editable fields and CSRF enforcement.
+- Added dealer-only `POST /api/v1/auth/me/terms`, recording the submitted terms version and timestamp. The approved legal wording/version remains owner-provided; no legal text was invented.
+- New dealer OTP registration requires dealership name and business address, creates a `PENDING` dealer profile and synthetic pending verification record in the same transaction. Seller name remains required for new seller registration.
+- `/auth/me` and successful OTP verification now return profile and terms-completion state. Updated the auth OpenAPI contract and frontend mock fixtures.
+- Existing applied identity schema already supplies all required tables. `npm run db:inspect` confirmed `dealer_profiles`, `verification_records`, `terms_acceptances`, and both prior migration records. No migration was needed or run; applied migrations were not edited.
+
+### Verification evidence
+
+- `npm run db:inspect` — confirmed expected profile/terms tables and existing Day 1/Day 2 migration history; read-only.
+- `npm test -- --reporter=dot` — passed: 2 files, 15 tests, including dealer pending profile creation, role field isolation, terms acceptance, and unauthenticated/seller denial.
+- `npm run typecheck` — passed.
+- `npm run build` — passed.
+- One new test initially failed because its mocked `UPDATE users` query was incorrectly placed in the pool mock rather than the transaction mock. Moved the handler; rerun passed.
+- No push was performed. Existing user edits in `.env.example`, `app.ts`, and `logger.ts` were preserved.
+
+### Remaining limits
+
+- Legal terms content/version is not approved in the source documents. The endpoint records the version supplied by the client; the UI/owner must supply the approved terms before treating acceptance as a business/legal sign-off.
+- Dealer approval/rejection and admin review are Day 5 roadmap scope. Day 3 exposes the current `PENDING` state; it does not implement admin review.
+- Automated route tests use mocked database transactions. The database schema/history were inspected, but these profile flows were not exercised end-to-end against a separate test database.
+
 ## Next action
 
-Commit the staged, scanned changes locally, then stop for owner review. Do not begin Day 3 until approved.
+Review Day 3 profile behavior and contract. Do not begin Day 4 until approved.

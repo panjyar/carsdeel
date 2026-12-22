@@ -14,6 +14,7 @@ import { env } from "./config/env";
 import { logger } from "./common/logger";
 import { checkDatabaseConnection } from "./db/pool";
 import { authRouter, authenticate, csrfProtection } from "./modules/auth/auth.routes";
+import { leadsRouter } from "./modules/leads/leads.routes";
 
 export const app = express();
 
@@ -23,6 +24,19 @@ app.use(
   pinoHttp({
     logger,
     genReqId: () => randomUUID(),
+    serializers: {
+      req: (req) => ({
+        id: req.id,
+        method: req.method,
+        url: req.url,
+        remoteAddress: req.remoteAddress,
+      }),
+      res: (res) => ({ statusCode: res.statusCode }),
+    },
+    customSuccessMessage: (req, res) =>
+      `${req.method} ${req.url} completed (${res.statusCode})`,
+    customErrorMessage: (req, res, error) =>
+      `${req.method} ${req.url} failed (${res.statusCode}): ${error.message}`,
   })
 );
 
@@ -43,6 +57,7 @@ app.use(
 app.use(express.json({ limit: "100kb" }));
 
 app.use("/api/v1/auth", authRouter);
+app.use("/api/v1/leads", leadsRouter);
 app.use("/api/v1", authenticate);
 app.use("/api/v1", csrfProtection);
 

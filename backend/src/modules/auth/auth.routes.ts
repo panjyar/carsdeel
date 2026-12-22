@@ -11,6 +11,18 @@ declare global { namespace Express { interface Request { principal?: Principal; 
 
 const otpRequestSchema = z.object({ phone: z.string().trim().regex(/^\+[1-9]\d{1,14}$/), role: z.enum(["SELLER", "DEALER"]) });
 const otpVerifySchema = z.object({ challengeId: z.string().uuid(), code: z.string().regex(/^\d{6}$/), name: z.string().trim().min(1).max(150).optional() });
+const otpVerifyProfileSchema = otpVerifySchema.extend({
+  dealershipName: z.string().trim().min(1).max(200).optional(),
+  businessAddress: z.string().trim().min(1).max(2000).optional(),
+  email: z.string().trim().email().max(254).optional(),
+});
+const profileSchema = z.object({
+  name: z.string().trim().min(1).max(150).optional(),
+  email: z.union([z.string().trim().email().max(254), z.literal("")]).optional(),
+  dealershipName: z.string().trim().min(1).max(200).optional(),
+  businessAddress: z.string().trim().min(1).max(2000).optional(),
+}).refine((value) => Object.keys(value).length > 0, "At least one profile field is required");
+const termsSchema = z.object({ version: z.string().trim().min(1).max(50) });
 const adminLoginSchema = z.object({ email: z.string().trim().email().max(254), password: z.string().min(1).max(200) });
 const buckets = new Map<string, { count: number; reset: number }>();
 const MAX_OTP_ATTEMPTS = 5;
@@ -80,7 +92,7 @@ authRouter.post("/otp/request", async (req, res, next) => {
 
 authRouter.post("/otp/verify", async (req, res, next) => {
   try {
-    const parsed = otpVerifySchema.safeParse(req.body);
+    const parsed = otpVerifyProfileSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, 422, "VALIDATION_ERROR", "A challenge ID and six-digit code are required");
     if (limited(`verify-ip:${req.ip ?? "unknown"}`, 30, 15 * 60 * 1000)) return fail(res, 429, "RATE_LIMITED", "Too many authentication attempts");
     const result = await withTransaction(async (client) => {
@@ -97,8 +109,13 @@ authRouter.post("/otp/verify", async (req, res, next) => {
       if (user && user.role !== challenge.role) return { error: "PHONE_ROLE_CONFLICT" as const };
       if (!user) {
         if (challenge.role === "SELLER" && !parsed.data.name) return { error: "NAME_REQUIRED" as const };
-        const created = await client.query("INSERT INTO users(role,phone_e164,name) VALUES ($1,$2,$3) RETURNING id,role,phone_e164,email,name", [challenge.role, challenge.phone, parsed.data.name ?? null]);
+        if (challenge.role === "DEALER" && (!parsed.data.dealershipName || !parsed.data.businessAddress)) return { error: "DEALER_PROFILE_REQUIRED" as const };
+        const created = await client.query("INSERT INTO users(role,phone_e164,name,email) VALUES ($1,$2,$3,$4) RETURNING id,role,phone_e164,email,name", [challenge.role, challenge.phone, parsed.data.name ?? null, parsed.data.email || null]);
         user = created.rows[0];
+        if (challenge.role === "DEALER") {
+          await client.query("INSERT INTO dealer_profiles(user_id,dealership_name,business_address) VALUES ($1,$2,$3)", [user.id, parsed.data.dealershipName, parsed.data.businessAddress]);
+          await client.query("INSERT INTO verification_records(dealer_id,status,synthetic) VALUES ($1,'PENDING',true)", [user.id]);
+        }
       }
       await client.query("UPDATE otp_challenges SET consumed_at=now() WHERE id=$1", [challenge.id]);
       return { user };
@@ -109,7 +126,9 @@ authRouter.post("/otp/verify", async (req, res, next) => {
       return fail(res, conflict ? 409 : missingName ? 422 : 401, conflict ? "PHONE_ROLE_CONFLICT" : missingName ? "NAME_REQUIRED" : "OTP_INVALID", missingName ? "Seller name is required" : "Authentication failed");
     }
     const token = await createSession(result.user.id, result.user.role, res);
-    res.status(200).json({ data: { user: { id: result.user.id, role: result.user.role, phone: result.user.phone_e164, email: result.user.email, name: result.user.name }, csrfToken: csrfFor(token) } });
+    const dealer = result.user.role === "DEALER" ? await pool.query("SELECT dealership_name,business_address,verification_status,blocked_at,membership_expires_at FROM dealer_profiles WHERE user_id=$1", [result.user.id]) : undefined;
+    const terms = result.user.role === "DEALER" ? await pool.query("SELECT version,accepted_at FROM terms_acceptances WHERE user_id=$1 ORDER BY accepted_at DESC", [result.user.id]) : undefined;
+    res.status(200).json({ data: { user: { id: result.user.id, role: result.user.role, phone: result.user.phone_e164, email: result.user.email, name: result.user.name }, profile: result.user.role === "DEALER" ? dealer?.rows[0] ?? null : { name: result.user.name }, termsAccepted: Boolean(terms?.rows.length), csrfToken: csrfFor(token) } });
   } catch (error) { next(error); }
 });
 
@@ -127,9 +146,52 @@ authRouter.post("/admin/login", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-authRouter.get("/me", authenticate, (req, res) => {
+authRouter.patch("/me/profile", authenticate, csrfProtection, async (req, res, next) => {
+  try {
+    if (!req.principal) return fail(res, 401, "UNAUTHENTICATED", "Authentication required");
+    if (req.principal.role === "ADMIN") return fail(res, 403, "FORBIDDEN", "This role cannot update a seller or dealer profile");
+    const parsed = profileSchema.safeParse(req.body);
+    if (!parsed.success) return fail(res, 422, "VALIDATION_ERROR", "At least one valid profile field is required");
+    const data = parsed.data;
+    if (req.principal.role === "SELLER" && (data.dealershipName !== undefined || data.businessAddress !== undefined)) return fail(res, 403, "FORBIDDEN", "Seller accounts cannot update dealer profile fields");
+    if (req.principal.role === "DEALER" && data.name !== undefined) return fail(res, 403, "FORBIDDEN", "Dealer accounts cannot update seller name");
+    const updated = await withTransaction(async (client) => {
+      const user = await client.query("UPDATE users SET email=CASE WHEN $2::boolean THEN NULLIF($3,'') ELSE email END,name=CASE WHEN $4::boolean THEN $5 ELSE name END,updated_at=now() WHERE id=$1 AND role=$6 RETURNING id,role,phone_e164,email,name", [req.principal!.id, data.email !== undefined, data.email ?? null, data.name !== undefined, data.name ?? null, req.principal!.role]);
+      if (!user.rows[0]) return undefined;
+      let dealerProfile;
+      if (req.principal!.role === "DEALER") {
+        const profile = await client.query("UPDATE dealer_profiles SET dealership_name=COALESCE($2,dealership_name),business_address=COALESCE($3,business_address),updated_at=now() WHERE user_id=$1 RETURNING dealership_name,business_address,verification_status,blocked_at,membership_expires_at", [req.principal!.id, data.dealershipName ?? null, data.businessAddress ?? null]);
+        dealerProfile = profile.rows[0];
+      }
+      return { user: user.rows[0], profile: dealerProfile ?? { name: user.rows[0].name } };
+    });
+    if (!updated) return fail(res, 409, "PROFILE_NOT_FOUND", "Profile could not be updated");
+    res.json({ data: updated });
+  } catch (error) { next(error); }
+});
+
+authRouter.post("/me/terms", authenticate, csrfProtection, async (req, res, next) => {
+  try {
+    if (!req.principal) return fail(res, 401, "UNAUTHENTICATED", "Authentication required");
+    if (req.principal.role !== "DEALER") return fail(res, 403, "FORBIDDEN", "Only dealers can accept dealer terms");
+    const parsed = termsSchema.safeParse(req.body);
+    if (!parsed.success) return fail(res, 422, "VALIDATION_ERROR", "A terms version is required");
+    const accepted = await pool.query("INSERT INTO terms_acceptances(user_id,version) VALUES ($1,$2) ON CONFLICT (user_id,version) DO UPDATE SET version=EXCLUDED.version RETURNING version,accepted_at", [req.principal.id, parsed.data.version]);
+    res.status(201).json({ data: accepted.rows[0] });
+  } catch (error) { next(error); }
+});
+
+authRouter.get("/me", authenticate, async (req, res, next) => {
   if (!req.principal || !req.sessionToken) return fail(res, 401, "UNAUTHENTICATED", "Authentication required");
-  res.json({ data: { user: req.principal, csrfToken: csrfFor(req.sessionToken) } });
+  try {
+    const profile = req.principal!.role === "DEALER"
+      ? await pool.query("SELECT dealership_name,business_address,verification_status,blocked_at,membership_expires_at FROM dealer_profiles WHERE user_id=$1", [req.principal!.id])
+      : undefined;
+    const terms = req.principal!.role === "DEALER"
+      ? await pool.query("SELECT version,accepted_at FROM terms_acceptances WHERE user_id=$1 ORDER BY accepted_at DESC", [req.principal!.id])
+      : undefined;
+    res.json({ data: { user: req.principal, profile: profile ? profile.rows[0] ?? null : { name: req.principal!.name }, termsAccepted: Boolean(terms?.rows.length), csrfToken: csrfFor(req.sessionToken!) } });
+  } catch (error) { next(error); }
 });
 
 authRouter.post("/logout", authenticate, csrfProtection, async (req, res, next) => {

@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   session: false,
   existingRole: undefined as string | undefined,
   phoneCounter: 100,
+  dealerProfile: undefined as Record<string, any> | undefined,
+  acceptedTerms: [] as Array<{ version: string; accepted_at: Date }>,
 }));
 
 vi.mock("../src/db/pool", () => ({
@@ -26,6 +28,10 @@ vi.mock("../src/db/pool", () => ({
       return { rows: [{ id: state.challenge.id, expires_at: state.challenge.expires_at }] };
     }
     if (sql.startsWith("INSERT INTO sessions")) { state.session = true; return { rows: [] }; }
+    if (sql.startsWith("SELECT dealership_name,business_address,verification_status,blocked_at,membership_expires_at")) return { rows: state.dealerProfile ? [{ ...state.dealerProfile }] : [] };
+    if (sql.startsWith("SELECT version,accepted_at FROM terms_acceptances")) return { rows: state.acceptedTerms };
+    if (sql.startsWith("INSERT INTO terms_acceptances")) { const entry = { version: String(params[1]), accepted_at: new Date() }; state.acceptedTerms = [entry]; return { rows: [entry] }; }
+    if (sql.startsWith("UPDATE dealer_profiles SET dealership_name=")) { state.dealerProfile = { ...(state.dealerProfile ?? {}), dealership_name: params[1] ?? state.dealerProfile?.dealership_name, business_address: params[2] ?? state.dealerProfile?.business_address, verification_status: "PENDING", blocked_at: null, membership_expires_at: null }; return { rows: [state.dealerProfile] }; }
     if (sql.startsWith("UPDATE sessions s SET")) return { rows: state.session && !sql.includes("revoked_at=now()") ? [{ id: state.user?.id, role: state.user?.role, phone_e164: state.user?.phone_e164, email: state.user?.email ?? null, name: state.user?.name ?? null }] : [] };
     if (sql.startsWith("UPDATE sessions SET revoked_at")) { state.session = false; return { rows: [] }; }
     if (sql.startsWith("SELECT id,role,email,name,password_hash")) return { rows: state.user?.role === "ADMIN" ? [{ ...state.user, password_hash: state.user.password_hash }] : [] };
@@ -46,9 +52,13 @@ vi.mock("../src/db/transaction", () => ({
         if (sql.startsWith("UPDATE otp_challenges SET attempts")) { if (state.challenge) state.challenge.attempts += 1; return { rows: [] }; }
         if (sql.startsWith("SELECT id,role,phone_e164,email,name FROM users")) return { rows: state.user?.phone_e164 === params[0] ? [{ ...state.user }] : [] };
         if (sql.startsWith("INSERT INTO users")) {
-          state.user = { id: "11111111-1111-4111-8111-111111111111", role: params[0], phone_e164: params[1], name: params[2], email: null };
+          state.user = { id: "11111111-1111-4111-8111-111111111111", role: params[0], phone_e164: params[1], name: params[2], email: params[3] ?? null };
           return { rows: [{ ...state.user }] };
         }
+        if (sql.startsWith("INSERT INTO dealer_profiles")) { state.dealerProfile = { dealership_name: params[1], business_address: params[2], verification_status: "PENDING", blocked_at: null, membership_expires_at: null }; return { rows: [] }; }
+        if (sql.startsWith("INSERT INTO verification_records")) return { rows: [] };
+        if (sql.startsWith("UPDATE users SET email=")) return { rows: [{ id: params[0], role: params[5], phone_e164: state.user?.phone_e164 ?? "+15555550102", email: state.user?.email ?? null, name: state.user?.name ?? null }] };
+        if (sql.startsWith("UPDATE dealer_profiles SET dealership_name=")) { state.dealerProfile = { ...(state.dealerProfile ?? {}), dealership_name: params[1] ?? state.dealerProfile?.dealership_name, business_address: params[2] ?? state.dealerProfile?.business_address, verification_status: "PENDING", blocked_at: null, membership_expires_at: null }; return { rows: [state.dealerProfile] }; }
         if (sql.startsWith("UPDATE otp_challenges SET consumed_at")) { if (state.challenge) state.challenge.consumed_at = new Date(); return { rows: [] }; }
         return { rows: [] };
       } });
@@ -62,7 +72,7 @@ const { env } = await import("../src/config/env");
 const otpHash = (code: string) => createHmac("sha256", env.OTP_HASH_KEY).update(code).digest("hex");
 
 beforeEach(() => {
-  state.challenge = undefined; state.user = undefined; state.session = false; state.existingRole = undefined;
+  state.challenge = undefined; state.user = undefined; state.session = false; state.existingRole = undefined; state.dealerProfile = undefined; state.acceptedTerms = [];
 });
 
 describe("authentication API", () => {
@@ -77,9 +87,10 @@ describe("authentication API", () => {
     expect(issued.status).toBe(201);
     expect(code).toMatch(/^\d{6}$/);
     state.challenge!.code_hash = otpHash(code);
-    const verified = await request(app).post("/api/v1/auth/otp/verify").send({ challengeId: state.challenge!.id, code, ...(role === "SELLER" ? { name: "Test Seller" } : {}) });
+    const verified = await request(app).post("/api/v1/auth/otp/verify").send({ challengeId: state.challenge!.id, code, ...(role === "SELLER" ? { name: "Test Seller" } : { dealershipName: "Synthetic Motors", businessAddress: "Test address" }) });
     expect(verified.status).toBe(200);
     expect(verified.body.data.user.role).toBe(role);
+    if (role === "DEALER") expect(verified.body.data.profile.verification_status).toBe("PENDING");
     expect(verified.headers["set-cookie"][0]).toContain("HttpOnly");
   });
 
@@ -138,6 +149,31 @@ describe("authentication API", () => {
     const login = await request(app).post("/api/v1/auth/otp/verify").send({ challengeId: state.challenge!.id, code, name: "Seller" });
     const cookie = login.headers["set-cookie"][0].split(";")[0];
     expect((await request(app).post("/api/v1/auth/logout").set("Cookie", cookie)).status).toBe(403);
+  });
+
+  it("creates a pending dealer profile, isolates profile fields by role, and accepts dealer terms", async () => {
+    const { code } = await requestOtp("DEALER", "+15555550102"); state.challenge!.code_hash = otpHash(code);
+    const login = await request(app).post("/api/v1/auth/otp/verify").send({ challengeId: state.challenge!.id, code, dealershipName: "Synthetic Motors", businessAddress: "Test address" });
+    expect(login.status).toBe(200);
+    state.user = { id: login.body.data.user.id, role: "DEALER", phone_e164: login.body.data.user.phone, email: null, name: null };
+    expect(login.body.data.profile.verification_status).toBe("PENDING");
+    const cookie = login.headers["set-cookie"][0].split(";")[0];
+    const updated = await request(app).patch("/api/v1/auth/me/profile").set("Cookie", cookie).set("X-CSRF-Token", login.body.data.csrfToken).send({ dealershipName: "Updated Motors", businessAddress: "New test address" });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.profile.dealership_name).toBe("Updated Motors");
+    const forbiddenName = await request(app).patch("/api/v1/auth/me/profile").set("Cookie", cookie).set("X-CSRF-Token", login.body.data.csrfToken).send({ name: "Not allowed" });
+    expect(forbiddenName.status).toBe(403);
+    const terms = await request(app).post("/api/v1/auth/me/terms").set("Cookie", cookie).set("X-CSRF-Token", login.body.data.csrfToken).send({ version: "dealer-terms-test-v1" });
+    expect(terms.status).toBe(201);
+    expect((await request(app).get("/api/v1/auth/me").set("Cookie", cookie)).body.data.termsAccepted).toBe(true);
+  });
+
+  it("prevents sellers and unauthenticated users from accepting dealer terms", async () => {
+    expect((await request(app).post("/api/v1/auth/me/terms").send({ version: "terms-v1" })).status).toBe(401);
+    const { code } = await requestOtp("SELLER", "+15555550101"); state.challenge!.code_hash = otpHash(code);
+    const login = await request(app).post("/api/v1/auth/otp/verify").send({ challengeId: state.challenge!.id, code, name: "Test seller" });
+    const cookie = login.headers["set-cookie"][0].split(";")[0];
+    expect((await request(app).post("/api/v1/auth/me/terms").set("Cookie", cookie).set("X-CSRF-Token", login.body.data.csrfToken).send({ version: "terms-v1" })).status).toBe(403);
   });
 
   it("denies a seller from an admin-only route guard", () => {
