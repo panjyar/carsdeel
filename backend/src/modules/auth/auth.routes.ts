@@ -181,6 +181,24 @@ authRouter.post("/me/terms", authenticate, csrfProtection, async (req, res, next
   } catch (error) { next(error); }
 });
 
+authRouter.post("/me/dealer-verification/resubmit", authenticate, csrfProtection, async (req, res, next) => {
+  try {
+    if (!req.principal) return fail(res, 401, "UNAUTHENTICATED", "Authentication required");
+    if (req.principal.role !== "DEALER") return fail(res, 403, "FORBIDDEN", "Only dealers can resubmit verification");
+    const result = await withTransaction(async (client) => {
+      const profile = await client.query("SELECT verification_status FROM dealer_profiles WHERE user_id=$1 FOR UPDATE", [req.principal!.id]);
+      if (!profile.rows[0]) return { missing: true as const };
+      if (profile.rows[0].verification_status !== "REJECTED") return { invalid: true as const };
+      await client.query("UPDATE dealer_profiles SET verification_status='PENDING',updated_at=now() WHERE user_id=$1", [req.principal!.id]);
+      await client.query("INSERT INTO verification_records(dealer_id,status,synthetic) VALUES ($1,'PENDING',true)", [req.principal!.id]);
+      return { status: "PENDING" as const };
+    });
+    if ("missing" in result) return fail(res, 404, "DEALER_PROFILE_NOT_FOUND", "Dealer profile not found");
+    if ("invalid" in result) return fail(res, 409, "VERIFICATION_NOT_REJECTED", "Only rejected verification can be resubmitted");
+    res.status(202).json({ data: { verificationStatus: result.status } });
+  } catch (error) { return next(error); }
+});
+
 authRouter.get("/me", authenticate, async (req, res, next) => {
   if (!req.principal || !req.sessionToken) return fail(res, 401, "UNAUTHENTICATED", "Authentication required");
   try {

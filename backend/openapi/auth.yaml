@@ -172,6 +172,151 @@ paths:
         '401': { description: No active session }
         '403': { description: Seller role required }
         '404': { description: Lead does not exist or belongs to another seller }
+  /auth/me/dealer-verification/resubmit:
+    post:
+      summary: Resubmit a rejected synthetic dealer profile for review
+      security: [{ sessionCookie: [] }, { csrfHeader: [] }]
+      responses:
+        '202': { description: Verification returned to PENDING }
+        '401': { description: No active session }
+        '403': { description: Dealer role required }
+        '409': { description: Current status is not REJECTED }
+  /admin/dealers:
+    get:
+      summary: List dealer profiles for admin review
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - in: query
+          name: status
+          schema: { type: string, enum: [PENDING, APPROVED, REJECTED] }
+      responses:
+        '200': { description: Dealer review queue }
+        '403': { description: Admin role required }
+  /admin/dealers/{dealerId}/review:
+    post:
+      summary: Approve or reject synthetic dealer verification
+      security: [{ sessionCookie: [] }, { csrfHeader: [] }]
+      parameters:
+        - in: path
+          name: dealerId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [APPROVED, REJECTED] }
+                reason: { type: string, maxLength: 1000, description: Required for rejection }
+      responses:
+        '200': { description: Review result recorded and audited }
+        '403': { description: Admin role required }
+        '404': { description: Dealer not found }
+  /admin/dealers/{dealerId}/block:
+    post:
+      summary: Block or unblock a dealer
+      security: [{ sessionCookie: [] }, { csrfHeader: [] }]
+      parameters:
+        - in: path
+          name: dealerId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [blocked]
+              properties:
+                blocked: { type: boolean }
+                reason: { type: string, maxLength: 1000, description: Required when blocked is true }
+      responses:
+        '200': { description: Block state updated and audited }
+        '403': { description: Admin role required }
+        '404': { description: Dealer not found }
+  /admin/leads:
+    get:
+      summary: List full lead details for admin inspection queue
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200': { description: Admin lead queue }
+        '403': { description: Admin role required }
+  /admin/leads/{leadId}/status:
+    patch:
+      summary: Advance a lead through an allowed lifecycle transition
+      security: [{ sessionCookie: [] }, { csrfHeader: [] }]
+      parameters:
+        - in: path
+          name: leadId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [NEW, CONTACTED, VISIT_SCHEDULED, INSPECTED, READY_TO_PUBLISH, PUBLISHED, AUCTION_COMPLETED, SOLD, UNSOLD, CANCELLED, REJECTED, INSPECTION_FAILED] }
+                reason: { type: string, maxLength: 1000 }
+      responses:
+        '200': { description: Lead status changed and audited }
+        '403': { description: Admin role required }
+        '404': { description: Lead not found }
+        '409': { description: Invalid lifecycle transition }
+  /admin/leads/{leadId}/appointments:
+    post:
+      summary: Schedule an inspection appointment for a lead
+      security: [{ sessionCookie: [] }, { csrfHeader: [] }]
+      parameters:
+        - in: path
+          name: leadId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scheduledAt]
+              properties:
+                scheduledAt: { type: string, format: date-time }
+                notes: { type: string, maxLength: 2000 }
+      responses:
+        '201': { description: Appointment scheduled; lead moves to VISIT_SCHEDULED }
+        '403': { description: Admin role required }
+        '404': { description: Lead not found }
+        '409': { description: Lead is not in a schedulable status }
+  /admin/appointments/{appointmentId}:
+    patch:
+      summary: Reschedule or update an inspection appointment
+      security: [{ sessionCookie: [] }, { csrfHeader: [] }]
+      parameters:
+        - in: path
+          name: appointmentId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                scheduledAt: { type: string, format: date-time }
+                status: { type: string, enum: [SCHEDULED, COMPLETED, CANCELLED] }
+                notes: { type: string, maxLength: 2000 }
+      responses:
+        '200': { description: Appointment updated and audited }
+        '403': { description: Admin role required }
+        '404': { description: Appointment not found }
 components:
   securitySchemes:
     sessionCookie: { type: apiKey, in: cookie, name: carsdeel_session }
