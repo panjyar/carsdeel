@@ -16,6 +16,7 @@ import { checkDatabaseConnection } from "./db/pool";
 import { authRouter, authenticate, csrfProtection } from "./modules/auth/auth.routes";
 import { leadsRouter } from "./modules/leads/leads.routes";
 import { adminRouter } from "./modules/admin/admin.routes";
+import { vehiclesRouter } from "./modules/vehicles/vehicles.routes";
 
 export const app = express();
 
@@ -56,10 +57,12 @@ app.use(
 );
 
 app.use(express.json({ limit: "100kb" }));
+app.use("/api/v1/admin/media/uploads/:uploadId/content", express.raw({ type: "application/octet-stream", limit: "10mb" }));
 
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/leads", leadsRouter);
 app.use("/api/v1/admin", adminRouter);
+app.use("/api/v1/admin", vehiclesRouter);
 app.use("/api/v1", authenticate);
 app.use("/api/v1", csrfProtection);
 

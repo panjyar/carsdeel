@@ -317,6 +317,100 @@ paths:
         '200': { description: Appointment updated and audited }
         '403': { description: Admin role required }
         '404': { description: Appointment not found }
+  /admin/media/uploads:
+    post:
+      summary: Create a short-lived local development image upload intent
+      security: [{ sessionCookie: [] }, { csrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category, mimeType, sizeBytes]
+              properties:
+                category: { type: string, enum: [FRONT, REAR, LEFT, RIGHT, INTERIOR, ODOMETER] }
+                mimeType: { type: string, enum: [image/jpeg, image/png, image/webp] }
+                sizeBytes: { type: integer, minimum: 1, maximum: 10485760 }
+      responses:
+        '201': { description: Upload ID, local PUT URL and 15-minute expiry }
+        '403': { description: Admin role required }
+        '503': { description: Local storage is disabled in production }
+  /admin/media/uploads/{uploadId}/content:
+    put:
+      summary: Upload raw image bytes to local development storage
+      description: Send application/octet-stream bytes. Image signature is checked and EXIF metadata removed. Local storage is development-only.
+      security: [{ sessionCookie: [] }, { csrfHeader: [] }]
+      parameters:
+        - in: path
+          name: uploadId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: { schema: { type: string, format: binary } }
+      responses:
+        '200': { description: Image validated and stored }
+        '403': { description: Admin role required }
+        '422': { description: Invalid image bytes or size mismatch }
+        '503': { description: Local storage is disabled in production }
+    get:
+      summary: Read validated local image bytes as admin
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - in: path
+          name: uploadId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Validated image bytes }
+        '403': { description: Admin role required }
+        '404': { description: Image not found }
+  /admin/leads/{leadId}/vehicle:
+    post:
+      summary: Create a complete inspected vehicle listing
+      description: Requires all vehicle details, explicit recorded seller consent, and six validated uploaded photos, one per category. Money fields are integer paise decimal strings.
+      security: [{ sessionCookie: [] }, { csrfHeader: [] }]
+      parameters:
+        - in: path
+          name: leadId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [make, model, variant, year, fuel, transmission, colour, odometerKm, ownerCount, exteriorCondition, interiorCondition, tyreCondition, conditionNotes, insuranceStatus, loanStatus, inspectionAt, location, agreedStartPaise, minimumIncrementPaise, consentRecorded, photoIds]
+              properties:
+                make: { type: string }
+                model: { type: string }
+                variant: { type: string }
+                year: { type: integer }
+                fuel: { type: string }
+                transmission: { type: string }
+                colour: { type: string }
+                odometerKm: { type: integer, minimum: 1 }
+                ownerCount: { type: integer, minimum: 1 }
+                exteriorCondition: { type: string }
+                interiorCondition: { type: string }
+                tyreCondition: { type: string }
+                conditionNotes: { type: string }
+                insuranceStatus: { type: string }
+                loanStatus: { type: string }
+                inspectionAt: { type: string, format: date-time }
+                location: { type: string }
+                agreedStartPaise: { type: string, pattern: '^[1-9][0-9]*$' }
+                minimumIncrementPaise: { type: string, pattern: '^[1-9][0-9]*$' }
+                consentRecorded: { type: boolean, const: true }
+                photoIds: { type: array, minItems: 6, maxItems: 6, items: { type: string, format: uuid } }
+      responses:
+        '201': { description: Vehicle created with six attached photo records }
+        '403': { description: Admin role required }
+        '409': { description: Lead has not been inspected }
+        '422': { description: Incomplete listing or photo categories }
 components:
   securitySchemes:
     sessionCookie: { type: apiKey, in: cookie, name: carsdeel_session }
